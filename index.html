@@ -40,6 +40,8 @@
   .btn { width: 100%; min-height: 52px; border-radius: 12px; border: 1px solid var(--line); background: #fff; color: var(--ink); font-weight: 600; }
   .btn.primary { background: var(--acc); border-color: var(--acc); color: var(--acc-ink); font-size: 17px; }
   .btn:disabled { opacity: .45; }
+  .btn.dim { opacity: .5; }
+  #saveHint { margin: 10px 0 0; }
   .cam { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 64px; font-size: 17px; }
   .row { display: flex; gap: 8px; }
   .row > * { flex: 1; }
@@ -205,7 +207,8 @@
     <div id="calc" class="calc hidden"></div>
     <div id="dupBox" class="msg info hidden" style="margin-top:12px"></div>
 
-    <button id="saveBtn" class="btn primary" style="margin-top:14px" disabled>原価表に入力</button>
+    <div id="saveHint" class="msg err hidden"></div>
+    <button id="saveBtn" class="btn primary dim" style="margin-top:14px">原価表に入力</button>
     <p class="note">数式の入ったセルには書き込みません。読み取り結果は必ず伝票と見比べてから入力してください。</p>
     <button type="button" id="clrBtn" class="linkbtn clr hidden"></button>
     <button type="button" id="genkaBtn" class="btn" style="margin-top:16px">📊 原価表を見る・メールで送る</button>
@@ -242,8 +245,24 @@
     STORE = ''; LS.del('store');
     try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
   })();
-  const APP_VERSION = '2026.12.17';  // 直したらここを上げる（原価表のQRの横にも同じ番号を出す）
+  const APP_VERSION = '2026.12.17.2';  // 直したらここを上げる（原価表のQRの横にも同じ番号を出す）
   const $ = (id) => document.getElementById(id);
+  let errShown = false;
+  function showFatal(msg) {
+    if (errShown) return;
+    errShown = true;
+    try {
+      S.busy = false;
+      const m = $('msg');
+      m.className = 'msg err';
+      m.innerHTML = 'アプリでエラーが起きました。下のボタンで読み直してください。<br><small>' +
+        String(msg).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])).slice(0, 200) + '（Ver.' + APP_VERSION + '）</small>' +
+        '<br><button type="button" class="btn" style="margin-top:8px;min-height:42px" onclick="location.reload()">読み直す</button>';
+      window.scrollTo(0, 0);
+    } catch (e) {}
+  }
+  window.addEventListener('error', (e) => showFatal((e && e.message) || 'エラー'));
+  window.addEventListener('unhandledrejection', (e) => showFatal((e && e.reason && e.reason.message) || String(e && e.reason)));
   const S = { status: null, items: [], sumMode: 'asis', last: null, current: null, busy: false, kind: 'buy', plus8: false };
   const pad = (n) => ('0' + n).slice(-2);
   const fmt = (n) => Number(n || 0).toLocaleString('ja-JP');
@@ -309,7 +328,7 @@
     if (!date) return;
     $('fileName').textContent = '読み込み中…';
     applyStoreLook();
-    setPhotoBtns(true); $('saveBtn').disabled = true;
+    setPhotoBtns(true); $('saveBtn').classList.add('dim');
     try {
       await applyStatus(await api('status', { s: STORE, date: date }), date);
     } catch (e) {
@@ -488,7 +507,9 @@
     const ready = S.status && S.status.ready;
     const amt = finalAmount();
     const ok = ready && $('vendor').value && amt > 0;
-    $('saveBtn').disabled = !ok || S.busy;
+    $('saveBtn').disabled = !!S.busy;  // 入力中だけ押せない
+    $('saveBtn').classList.toggle('dim', !ok);
+    if (ok) $('saveHint').classList.add('hidden');
     if (!ready || !$('vendor').value) { box.classList.add('hidden'); return; }
     const d = $('date').value.split('-');
     if (S.current === null) {
@@ -722,7 +743,19 @@
     const force = how === 'force';  // 重複の警告を見たうえで入力する
     $('dupBox').classList.add('hidden');
     const amt = clear ? 0 : finalAmount();
-    if (S.busy || (!clear && !amt) || !$('vendor').value) return;
+    if (S.busy) return;
+    const why = !S.status ? '原価表を読み込み中です。少し待ってから、もう一度押してください。'
+      : !S.status.ready ? 'この月の原価表がまだありません。上の「Googleスプレッドシート版を作成」を押してください。'
+      : !$('vendor').value ? '「業者・売上」を選んでください。'
+      : (!clear && !amt) ? '金額を入れてください。' : '';
+    if (why) {
+      const h = $('saveHint');
+      h.textContent = why; h.classList.remove('hidden');
+      const target = !S.status || !S.status.ready ? null : !$('vendor').value ? $('vendor') : (S.kind === 'sales' ? $('amount') : $('items'));
+      if (target) target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      return;
+    }
+    $('saveHint').classList.add('hidden');
     blurActive();
     S.busy = true; updateCalc();
     $('saveBtn').innerHTML = '<span class="spin"></span>入力中…';
